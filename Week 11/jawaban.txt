@@ -1,0 +1,65 @@
+1. Explain the status displayed and indicate the section that reports the file type!
+=>
+Output dari ./prak11-1 menampilkan berbagai informasi metadata file seperti inode number, mode (permission dan tipe), link count, ownership (UID/GID), ukuran, 
+block size, jumlah block, serta timestamp akses/modifikasi/status change. Bagian yang melaporkan tipe file adalah File type, 
+yang ditentukan dari sb.st_mode & S_IFMT melalui switch-case, menghasilkan output seperti "regular file", "directory", "symlink", "FIFO/pipe", 
+"character device", "block device", atau "socket".
+
+2. Explain what an inode or file serial number is!
+=>
+node (index node) adalah struktur data internal di filesystem Linux yang menyimpan semua metadata sebuah file — seperti ukuran, 
+permission, ownership, timestamps, dan pointer ke blok data fisik di disk — kecuali nama file itu sendiri. 
+Setiap file memiliki inode number unik dalam satu filesystem yang berfungsi sebagai identitas sebenarnya dari file tersebut.
+
+3. Are the inodes different? What about the contents of the two files? What does it mean if the inode numbers are different?
+=>
+Ketika sebuah file di-copy (cp), file hasil copy memiliki inode number yang berbeda dari file asli, meskipun isinya identik. 
+Ini berarti kedua file adalah entitas yang sepenuhnya independen di filesystem — mereka menempati blok data fisik yang berbeda di disk, 
+sehingga perubahan pada satu file tidak akan memengaruhi file yang lain.
+
+4. Is the status the same? Are the contents of the files the same? Are the inode numbers the same? What does it mean if the inode numbers are the same? 
+How many link counts are reported? Delete one of the files and observe whether the link count decreases?
+=>
+Ketika membuat hard link (ln existing_file new_file), kedua file menunjuk ke inode yang sama, sehingga inode number-nya identik, 
+statusnya sama, dan isinya jelas sama karena mereka merujuk ke blok data fisik yang sama. Link count (st_nlink) akan bertambah sesuai jumlah hard link yang dibuat, 
+jika ada 2 hard link maka link count = 2. Ketika salah satu file dihapus, link count berkurang 1, 
+dan data fisiknya baru benar-benar dihapus dari disk ketika link count mencapai 0.
+
+5. Make a conclusion on the difference between the results of running the copy and link commands!
+=>
+Perintah cp membuat salinan file yang sepenuhnya baru dengan inode berbeda, sehingga kedua file independen dan perubahan pada satu tidak memengaruhi yang lain, 
+serta membutuhkan ruang disk tambahan. Sebaliknya, perintah ln (hard link) hanya membuat entri direktori baru yang menunjuk ke inode yang sama, 
+jadi tidak ada duplikasi data di disk, dan semua hard link ke inode yang sama akan selalu memiliki konten identik karena merujuk ke blok data yang sama.
+
+6. Is the content of the new_soft_link_file the same as the existing file? Has the link count increased? Is the reported inode number the same as the inode number of the new_soft_link_file?
+=>
+Konten yang terbaca dari soft link (ln -s) tampak sama dengan file asli karena OS secara otomatis meneruskan akses ke file target. 
+Namun, inode number soft link berbeda dari file asli karena soft link adalah file tersendiri yang hanya menyimpan path ke target, 
+dan link count file asli tidak bertambah — berbeda dengan hard link. Hal ini bisa diverifikasi dengan ls -ila yang akan menampilkan inode berbeda untuk soft link, 
+dan tanda -> yang menunjukkan ia adalah symlink.
+
+7. Draw a conclusion on the difference between hard links and soft links!
+=>
+Hard link dan soft link berbeda secara fundamental: hard link berbagi inode yang sama dengan file asli sehingga 
+tidak bisa dibuat lintas filesystem dan link count file asli bertambah, sementara soft link adalah file terpisah dengan inode sendiri yang hanya
+menyimpan path ke target, bisa lintas filesystem, namun akan broken jika file target dihapus atau dipindah karena hanya merujuk path bukan inode langsung.
+
+8. Explain why a directory has at least two hard links?
+=>
+Sebuah direktori selalu memiliki minimal dua hard link karena ada dua entri yang secara otomatis menunjuk ke inode-nya: pertama adalah 
+nama direktori itu sendiri di direktori induknya, dan kedua adalah entri . (dot) di dalam direktori itu sendiri yang merujuk balik ke inode-nya sendiri. 
+Jika direktori memiliki subdirektori, link count akan terus bertambah karena setiap subdirektori memiliki entri .. yang menunjuk ke inode direktori induknya.
+
+9. The file status does not contain file name information. Where is the file name stored?
+=>
+Nama file tidak disimpan di inode, melainkan disimpan di entri direktori (directory entry). 
+Direktori pada dasarnya adalah file khusus yang berisi tabel pemetaan antara nama file dan inode number-nya. 
+Itulah mengapa bisa ada banyak nama (hard link) untuk satu inode yang sama — karena nama hanyalah label di direktori, 
+sedangkan data sebenarnya diidentifikasi oleh inode.
+
+10. Study this program and explain what it does. Compare the output with that from running the ls shell command for the same directories. Why are they different?
+=>
+Program prak11-2.c membuka direktori yang diberikan sebagai argumen, 
+lalu mengiterasi setiap entri menggunakan readdir() dan mencetak nama file satu per baris termasuk entri . dan ... Outputnya berbeda dengan ls karena ls secara 
+default menyembunyikan file/direktori yang diawali titik (hidden files), mengurutkan output secara alfabetis, dan menampilkan informasi tambahan seperti permission dan 
+ukuran, sedangkan program ini menampilkan semua entri apa adanya sesuai urutan yang dikembalikan oleh filesystem tanpa formatting tambahan.

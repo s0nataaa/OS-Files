@@ -1,0 +1,80 @@
+1.Referring to the theory lecture, explain how a process is created and terminated!
+Create a simple program like this, then compile and run it. What does this program do?
+
+=> 
+Proses dalam sistem operasi umumnya dibuat melalui pemanggilan sistem (seperti fork() pada Unix) di mana proses parent menciptakan proses child, 
+yang kemudian diberikan sumber daya dan identitas unik berupa PID. 
+Proses ini akan diakhiri atau diterminasi ketika ia menyelesaikan tugasnya dan memanggil perintah exit(), 
+atau dihentikan secara paksa oleh sistem operasi/proses lain karena terjadi kesalahan.
+
+2. Does the PID change? Does the PPID change? What happens if the system runs out of PID numbers?
+
+=>
+Setiap kali dijalankan, PID akan terus berubah karena sistem mengalokasikan identitas unik baru, 
+namun PPID akan tetap sama karena program tersebut dipanggil oleh parent yang sama, yaitu shell atau terminal. 
+Jika Anda memeriksa PPID tersebut, proses yang muncul adalah terminal emulator (seperti bash) yang bertindak sebagai induknya. 
+Jika sistem kehabisan nomor PID (mencapai pid_max), sistem tidak akan bisa membuat child process baru, 
+sehingga perintah baru akan gagal dieksekusi hingga ada proses yang terminasi dan nomor PID-nya dilepaskan kembali.
+
+3. Compile this program and then run it several times. What is the output? How many lines of "hello!"
+appear? Explain why this output occurs?
+If fork() is called once, twice, four times, etc. in the program above, can you determine how many
+lines of "hello!" will appear? Describe the resulting process hierarchy.
+
+=>
+Program myhello.c akan menghasilkan output sebanyak 8 baris kalimat "hello!" karena setiap pemanggilan fork() menduplikasi process yang ada, 
+sehingga jumlah process berkembang secara eksponensial sesuai rumus 2n (23=8). Secara hierarki, pemanggilan pertama menghasilkan satu child, 
+pemanggilan kedua membuat parent dan child sebelumnya masing-masing menghasilkan child baru, dan seterusnya hingga terbentuk struktur tree yang kompleks. 
+Jika fork() dipanggil sebanyak n kali, maka total baris output yang muncul adalah 2n; contohnya, 1 kali fork() menghasilkan 2 baris, 
+sedangkan 4 kali fork() akan menghasilkan 16 baris output.
+
+4. Explain the changes in the variable x!
+What happens if the childPID value is changed between fork() and if (childPID == 0) ?
+Is it true that all output displayed on the screen comes from the parent process?
+
+=>
+Pada program demofork.c, variabel x mengalami perubahan nilai yang berbeda di masing-masing process karena setelah pemanggilan fork(), 
+sistem operasi menduplikasi seluruh ruang alamat memori sehingga parent dan child memiliki salinan variabel x yang independen. Di dalam child process, 
+variabel x diubah menjadi 5, sedangkan di dalam parent process, variabel tersebut diubah menjadi 11, 
+perubahan di satu process tidak akan memengaruhi nilai di process lainnya. Jika nilai childPID diubah secara paksa menjadi 3000 tepat setelah fungsi fork() dipanggil, 
+maka kondisi if (childPID == 0) akan selalu bernilai salah (false) baik bagi parent maupun child, sehingga kedua process tersebut akan langsung mengeksekusi blok else. 
+Akibatnya, semua output yang muncul di layar (termasuk penetapan x = 11) akan terlihat seolah-olah berasal dari logika parent, 
+padahal sebenarnya kedua process sedang menjalankan jalur kode yang sama secara bersamaan di memori masing-masing.
+
+5. Can you find the parent process and the child process? Discuss with the lecturer and lab assistant the meaning of this zombie process.
+
+=>
+kita bisa menemukan parent process dan child process melalui output perintah ps axj | grep demofork. 
+Pada baris hasil pencarian tersebut, kolom kedua menunjukkan PID (Process ID) dan kolom ketiga menunjukkan PPID (Parent Process ID). 
+Dalam contoh gambar, baris pertama dengan PID 15147 adalah parent process (berstatus R+ atau running), 
+sedangkan baris kedua dengan PID 15148 dan PPID 15147 adalah child process-nya. Child process tersebut terlihat berstatus Z+ atau zombie dengan keterangan <defunct>, 
+yang menandakan bahwa ia telah dihentikan menggunakan perintah kill -9 namun belum "dibersihkan" oleh parentnya.
+Zombie process atau defunct process adalah child yang sudah berhenti (terminasi), 
+namun entri PID-nya tetap tersisa di process table karena parent belum membaca status keluarnya menggunakan fungsi wait(). 
+Meskipun tidak lagi menggunakan CPU atau memori, zombie tetap memakan slot PID yang jumlahnya terbatas di sistem operasi. 
+Fenomena ini terlihat dengan label <defunct> pada perintah ps atau angka di kolom zombie pada top. Untuk menghilangkannya, 
+parent process harus memanggil wait() atau dihentikan agar init process mengambil alih tugas pembersihan tersebut.
+
+6. Create an infinite loop around the child and parent processes by adding a for(;;); statement
+above the statement exit(EXIT_SUCCESS) in those processes. Compile and run waiter again.
+What do you observe from the top’s display?
+
+=> Berdasarkan instruksi pada gambar tersebut, jika Anda menambahkan pernyataan for(;;); sebelum exit(EXIT_SUCCESS) pada program waiter, 
+kedua proses (parent dan child) akan terjebak dalam perulangan tak terbatas sehingga tidak pernah mencapai perintah keluar. 
+Saat Anda menjalankan program tersebut dan memantaunya melalui tampilan top, 
+Anda akan melihat dua proses aktif yang masing-masing menggunakan persentase CPU yang sangat tinggi karena keduanya terus menerus melakukan operasi perulangan. 
+Dalam kondisi ini, tidak akan muncul zombie process di kolom status top karena child process masih dalam keadaan hidup (running) dan belum terminasi. 
+Namun, jika Anda kemudian menghentikan child process secara paksa menggunakan perintah kill sementara parent masih tertahan di perulangan miliknya,
+maka child tersebut akan berubah status menjadi zombie atau <defunct> karena parent tidak akan pernah bisa mengeksekusi fungsi waitpid() untuk 
+membersihkan status childnya.
+
+7. Experiment as before by terminating the child process. Do a zombie process appears? What do
+you observe from the top’s display? What is the status of a child after being terminated? Explain
+
+=>
+Jika Anda menambahkan for(;;); sebelum exit pada parent dan child, lalu menghentikan child process secara paksa, 
+maka zombie process akan muncul pada tampilan top. Hal ini terjadi karena parent process terjebak dalam perulangan tak terbatas miliknya sendiri, 
+sehingga ia tidak pernah sempat mencapai atau mengeksekusi fungsi waitpid() yang bertugas untuk "mengubur" atau membersihkan status anaknya. 
+Akibatnya, pada kolom status di top, Anda akan melihat angka "1 zombie" dan jika diperiksa melalui ps axj, status child tersebut akan menjadi Z+ atau <defunct>. 
+Status ini menunjukkan bahwa child process sebenarnya sudah mati (terminasi), 
+namun identitasnya (PID) tetap tertahan di process table sistem operasi sampai sang parent membaca status keluarnya.

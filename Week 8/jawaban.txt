@@ -1,0 +1,63 @@
+1. Berapa bit yang digunakan untuk addressing di virtual address space?
+=>
+Dari output program, alamat yang muncul seperti 0x7ed7b378ba0c (stack) dan 0x556f4d8e5266 (text) menggunakan 48 bit signifikan dari 
+total 64-bit address space. Ini adalah skema canonical addressing pada arsitektur x86-64 Linux, di mana hanya 48 bit lower digunakan secara 
+aktif, bukan penuh 64 bit, karena MMU modern membatasi virtual address space agar lebih efisien.
+
+2. Di mana global variable disimpan?
+=>
+Dari output, global_var (yang diinisialisasi dengan nilai 10) berada di alamat 0x556f4d8e8010 yang masuk ke segment Data, 
+sedangkan uninitialized_global_var (tanpa nilai awal) berada di 0x556f4d8e801c yang masuk segment BSS. Keduanya berada di region yang sama secara 
+low address, jauh dari stack. Global variable hidup sepanjang umur proses, tidak hilang saat fungsi selesai. 
+
+3. Ketika local variable dideklarasikan static, di mana disimpan? Apakah persist setelah fungsi selesai?
+=>
+Dari output terlihat static int local_var di dalam func2() berada di alamat 0x556f4d8e8014, 
+yang berdampingan dengan global_var di segment Data. Ini berbeda dengan local variable biasa yang ada di stack. 
+Yang penting, saat func2() dipanggil dua kali (dengan param 200 dan 300), 
+alamat static local_var tetap sama persis — 0x556f4d8e8014 — membuktikan bahwa storage-nya persisten dan 
+tidak dibuat ulang di setiap pemanggilan fungsi.
+
+4. Apakah stack dan heap berubah secara dinamis selama eksekusi?
+=>
+Ya, keduanya berubah secara dinamis. Stack tumbuh ke bawah (lower address) setiap kali ada pemanggilan fungsi baru, 
+terlihat dari alamat func1's local_var (0x7ed7b378b9e4) yang lebih rendah dari main's main_local_var (0x7ed7b378ba0c), 
+lalu frame stack dihapus saat fungsi return. Heap tumbuh ke atas setiap malloc() dipanggil dan mengecil saat free() dipanggil. 
+Keduanya dikelola secara runtime, bukan compile time.
+
+5. Jika pointer adalah local variable di stack, dan malloc() mengalokasikan di heap — apa yang terjadi pada heap storage ketika fungsi exit?
+=>
+Dari output, heap_ptr adalah local variable di stack (0x7ed7b378ba10), sedangkan memori yang ia tunjuk ada di heap (0x556f4d8e92a0). 
+Ketika fungsi exit, stack frame dihancurkan sehingga variabel pointer heap_ptr ikut hilang. 
+Namun, heap allocation-nya sendiri tidak otomatis dibebaskan — memori di 0x556f4d8e92a0 tetap ter-alokasi di heap. 
+Jika tidak ada free(heap_ptr) sebelum fungsi return, inilah yang disebut memory leak — memori terpakai tapi tidak bisa diakses lagi karena 
+satu-satunya pointer ke sana sudah hilang.
+
+6. Apa yang terjadi saat program dijalankan, dan masalah apa yang ada?
+=>
+Valgrind menemukan 7 errors dari 7 konteks pada program prak8-2. Program tetap berjalan tanpa crash nyata, 
+namun terdapat beberapa masalah serius. Pertama, memory leak sebesar 40 bytes — leak_ptr yang dialokasikan malloc() tidak pernah di-free(), 
+dikonfirmasi Valgrind sebagai definitely lost. Kedua, dangling pointer, setelah free(dangle), 
+program masih mengakses *dangle yang sudah dibebaskan, Valgrind mendeteksi ini sebagai invalid read of size 4 di baris 20. 
+Ketiga, uninitialized variable — variabel uninit digunakan tanpa diberi nilai, 
+Valgrind mendeteksinya sebagai conditional jump depends on uninitialised value. Keempat, buffer overflow — buf[10] diakses padahal buf hanya 
+dialokasikan 5 bytes, Valgrind mendeteksi ini sebagai invalid write of size 1 — 5 bytes after a block of size 5.
+
+7. Apakah memory leak dikonfirmasi Valgrind? Jelaskan!
+=>
+Ya, dikonfirmasi. Valgrind melaporkan definitely lost: 40 bytes in 1 blocks yang berasal dari malloc(10 * sizeof(int)) di 
+baris 11 — 10 integer × 4 bytes = 40 bytes. Kategori definitely lost artinya tidak ada satu pun pointer yang masih menunjuk ke 
+blok memori tersebut saat program berakhir, sehingga tidak ada cara untuk membebaskannya. 
+Penyebabnya adalah leak_ptr tidak pernah di-free() sebelum main() return.
+
+8. Jelaskan kategori leak pada testleak.c berdasarkan output Valgrind
+=>
+Valgrind melaporkan empat jenis leak dari program ini. Definitely lost (108 bytes, 2 blocks) terjadi pada b lokal di fun1() (100 bytes) yang 
+tidak pernah di-free() dan pointer-nya hilang setelah fungsi return, serta struct d (8 bytes) yang juga tidak dibebaskan — tidak ada pointer yang 
+bisa menjangkau memori ini lagi. 
+Indirectly lost (100 bytes) terjadi pada d->arry — memori ini tidak bisa dibebaskan secara tidak langsung karena 
+parent-nya (d) sendiri sudah definitely lost; jika d bebas duluan maka d->arry pun tak terjangkau. 
+Possibly lost (100 bytes) terjadi pada c global yang di-increment (c++) sehingga pointer tidak lagi menunjuk ke 
+awal blok alokasi — Valgrind tidak bisa memastikan apakah ini leak atau memang disengaja karena pointer masih ada tapi sudah digeser. 
+Still reachable (100 bytes) terjadi pada b global di main() yang masih valid dan bisa diakses saat program exit, 
+hanya saja tidak pernah di-free() secara eksplisit — ini bukan leak kritis tapi tetap dianggap bad practice.

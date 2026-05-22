@@ -1,0 +1,85 @@
+1. Practicum 13.1, Explain your observations! (sebelum Set-UID)
+=>
+Ketika menjalankan cp /bin/id ./myid lalu sudo chown root myid, kita membuat salinan program id yang
+kepemilikannya sudah dipindahkan ke root, namun Set-UID bit belum diaktifkan. Saat ls -al myid dijalankan,
+output menunjukkan permission seperti -rwxr-xr-x 1 root ... tanpa huruf s pada posisi executable user.
+Ketika ./myid dijalankan, output yang muncul tetap menunjukkan UID dari user yang sedang login (bukan root),
+karena tanpa Set-UID bit, proses berjalan dengan effective user ID milik user yang menjalankannya,
+kepemilikan file oleh root tidak memberikan privilege apapun selama bit SUID belum di-set.
+
+2. Explain your observations! Who is the effective user ID? (setelah Set-UID)
+=>
+Setelah menjalankan sudo chmod 4755 myid, output ls -al myid sekarang menunjukkan -rwsr-xr-x dimana
+huruf s menggantikan x pada posisi executable milik owner, menandakan Set-UID bit aktif. Ketika ./myid
+dijalankan sekarang, outputnya akan menampilkan dua UID yang berbeda: real UID tetap milik user yang
+menjalankan (misalnya uid=1000(sonata)), namun effective UID adalah 0 (root) karena Set-UID bit
+memerintahkan kernel untuk menggunakan UID pemilik file (root) sebagai effective UID selama program berjalan,
+inilah mekanisme yang memungkinkan user biasa menjalankan program dengan privilege elevated secara
+sementara dan terkontrol.
+
+3. Explain what this program does!
+=>
+Program prak13-1.c menerima satu argumen dari command line, lalu membangun sebuah string command dengan
+format /bin/cat <argumen> menggunakan sprintf() ke buffer yang dialokasikan dengan malloc(), kemudian
+mengeksekusi command tersebut menggunakan system(). Tujuan dasarnya adalah menampilkan isi file yang
+namanya diberikan sebagai argumen, mirip seperti wrapper sederhana untuk perintah cat.
+
+4. If this program is granted root privileges using Set-UID mechanism, explain the vulnerability?
+=>
+Kerentanan utama program ini terletak pada penggunaan system() untuk mengeksekusi string command yang
+dibangun dari input user tanpa sanitasi apapun. Fungsi system() memanggil shell (/bin/sh -c <command>)
+untuk mengeksekusi command, dan shell menginterpretasikan karakter spesial seperti ;, |, &&, dll. sebagai
+separator command. Sehingga ketika user memberikan argumen "aa;/bin/sh", system() akan mengeksekusi
+/bin/cat aa lalu ; memisahkan command berikutnya yaitu /bin/sh, karena program berjalan dengan effective
+UID root (Set-UID), shell yang terbuka pun berjalan sebagai root, memberikan attacker akses root penuh ke
+sistem. Ini adalah serangan command injection klasik yang diperparah oleh privilege escalation melalui Set-UID.
+
+5. Does the Set-UID mechanism violate the principle of least privilege? Explain some steps that can be included to approach this 
+principle!
+=>
+Ya, mekanisme Set-UID berpotensi melanggar principle of least privilege karena saat program dijalankan,
+ia mendapatkan seluruh hak akses milik owner (misalnya root) sepanjang durasi eksekusi, bahkan untuk
+operasi-operasi yang sebenarnya tidak memerlukan privilege tinggi tersebut, artinya privilege yang
+diberikan lebih luas dari yang sebenarnya dibutuhkan. Beberapa langkah untuk mendekati prinsip ini
+antara lain: (1) drop privilege sesegera mungkin setelah operasi privileged selesai menggunakan seteuid()
+atau setuid() untuk kembali ke real UID, (2) hindari penggunaan system() atau exec*() dengan input user,
+gunakan fungsi yang lebih spesifik dan tidak memanggil shell, (3) validasi dan sanitasi semua input
+sebelum digunakan dalam operasi privileged, (4) batasi scope Set-UID hanya pada program yang benar-benar
+membutuhkan dan sudah diaudit keamanannya, dan (5) gunakan capabilities Linux sebagai alternatif yang
+lebih granular dibanding memberikan full root privilege melalui Set-UID.
+
+6. Identify which part of the program could potentially cause a buffer overflow. Explain, if a buffer overflow occurs, 
+which part of the program could be used to execute malicious code?
+=>
+Bagian yang berpotensi menyebabkan buffer overflow ada pada fungsi foo(): buffer buffer[20] hanya berukuran
+20 byte, namun strcpy(buffer, str) menyalin string str yang berasal dari main(), dimana str[400] diisi dari
+file badfile dengan fread() hingga 400 byte, tanpa pengecekan panjang sama sekali, sehingga jika input
+melebihi 20 byte, data akan menimpa memory di luar batas buffer. Ketika buffer overflow terjadi pada stack
+frame fungsi foo(), bagian yang paling kritis untuk dieksploitasi adalah return address, alamat yang
+tersimpan di stack untuk memberitahu program ke mana harus kembali setelah foo() selesai. Attacker dapat
+menimpa return address ini dengan alamat shellcode yang sudah disisipkan di dalam buffer itu sendiri atau
+di tempat lain di stack, sehingga ketika foo() selesai dan CPU mengeksekusi instruksi ret, alih-alih kembali
+ke main(), eksekusi melompat ke kode berbahaya milik attacker.
+
+7. What did you observe? (compile default, tanpa flag khusus)
+=>
+Ketika dikompilasi dengan gcc -o prak13-2 prak13-2.c lalu dijalankan dengan file badfile yang berisi data
+melebihi 20 byte, program kemungkinan besar akan crash dengan segmentation fault atau menampilkan pesan
+*** stack smashing detected *** lalu abort. Ini terjadi karena GCC secara default mengaktifkan stack canary
+(-fstack-protector), sebuah nilai random yang ditempatkan di stack antara local variables dan return
+address, sehingga ketika overflow menimpa canary tersebut, kernel mendeteksi korupsi stack sebelum return
+address sempat dieksekusi dan langsung menghentikan proses. Selain itu, sistem modern juga menerapkan NX bit
+/ DEP (Data Execution Prevention) yang mencegah eksekusi kode di region stack, sehingga bahkan jika return
+address berhasil ditimpa, shellcode di stack tidak bisa dieksekusi.
+
+8. What did you observe? Explain! Explain the purpose of the options used in this compilation!
+=>
+Ketika dikompilasi dengan gcc -o prak13-2 -z execstack -fno-stack-protector prak13-2.c, kedua proteksi
+utama sengaja dimatikan: -fno-stack-protector menonaktifkan stack canary sehingga GCC tidak menyisipkan
+nilai sentinel untuk mendeteksi stack corruption, dan -z execstack menonaktifkan NX bit sehingga stack
+region menjadi executable, artinya shellcode yang disisipkan di buffer bisa langsung dieksekusi oleh CPU.
+Dengan kedua flag ini, jika badfile berisi payload yang tepat (shellcode + padding + alamat return yang
+sudah di-overwrite), program tidak akan crash seperti sebelumnya melainkan akan mengeksekusi shellcode
+tersebut. Dalam konteks akademis, flag ini digunakan untuk mereproduksi kondisi sistem lama yang rentan
+agar serangan buffer overflow klasik bisa dipelajari dan dipahami secara hands-on, sekaligus menunjukkan
+betapa pentingnya proteksi-proteksi default tersebut.

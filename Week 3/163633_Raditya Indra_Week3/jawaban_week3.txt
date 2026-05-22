@@ -1,0 +1,69 @@
+1. How many processes and how many threads does this program have? 
+=>
+Program tersebut secara keseluruhan membentuk satu proses tunggal namun memiliki total tiga thread yang berjalan di dalamnya. 
+Dalam sistem operasi Linux, sebuah proses dimulai melalui fungsi main, yang secara otomatis menjadi thread utama (main thread). 
+Berdasarkan kode tersebut, terdapat dua panggilan fungsi pthread_create yang masing-masing instruksinya bertujuan untuk 
+melahirkan thread baru menggunakan fungsi thread_function. 
+Karena setiap thread (baik thread utama maupun dua thread anak yang baru dibuat) masuk ke dalam struktur perulangan tak terbatas while (1), 
+maka ketiganya akan tetap aktif secara bersamaan dalam satu ruang alamat memori yang sama di bawah identitas Process ID (PID) yang identik.
+
+2. Remove all while(1); statements or infinite loops in prak8-1.c. Compile and run it several
+times. What do you observe?
+=>
+Tanpa pernyataan while(1);, program akan langsung berhenti (terminasi) sesaat setelah dijalankan. 
+Kita akan mengamati bahwa pesan printf dari thread anak seringkali tidak muncul sama sekali atau hanya muncul sebagian secara tidak konsisten.
+
+3. pthread_join(thread1,NULL);
+pthread_join(thread2,NULL);
+return 0;
+Compile and run it several times. What do you observe?
+=>
+Dengan mengganti while(1) menjadi pthread_join, 
+program akan berjalan secara tertib dan tuntas karena fungsi tersebut memaksa thread utama untuk menunggu hingga thread1 dan thread2 
+benar-benar selesai mengeksekusi seluruh instruksinya sebelum mencapai return 0. Pengamatan utama yang terlihat adalah 
+seluruh pesan printf dari kedua thread anak kini dipastikan muncul secara lengkap di terminal, 
+berbeda dengan kondisi tanpa loop di mana program seringkali berhenti sebelum thread anak sempat mencetak apa pun. 
+Meskipun seluruh output tercetak lengkap, urutan kemunculan pesan antara thread satu dan thread lainnya mungkin tetap berubah-ubah 
+di setiap pengujian karena adanya mekanisme penjadwalan CPU (CPU scheduling) yang menentukan giliran eksekusi setiap thread secara dinamis. 
+Penggunaan pthread_join ini menciptakan sinkronisasi yang jauh lebih efisien dibandingkan loop tak terbatas karena 
+program dapat berhenti secara bersih segera setelah semua tugas thread selesai dilakukan tanpa membuang sumber daya prosesor.
+
+4. Can you modify this program so that thread2 always runs after thread1 completes?
+=>
+untuk memastikan thread2 hanya berjalan setelah thread1 selesai, 
+kita harus memindahkan pemanggilan pthread_create untuk thread kedua ke posisi setelah pthread_join untuk thread pertama. 
+Dalam kode aslinya, kedua thread dibuat hampir bersamaan sehingga mereka berjalan paralel. 
+Dengan struktur baru ini, thread utama akan membuat thread1, 
+lalu menunggu thread1 hingga tuntas, baru kemudian membuat thread2.
+
+5. Compile and run it several times. What do you observe? (Prak2)
+=>
+Ketika menjalankan program tersebut berkali-kali, 
+hasil pengamatan utama menunjukkan bahwa nilai akhir dari variabel global g1 bersifat tidak pasti atau tidak deterministik, 
+yaitu bisa bernilai 10 atau 20 di setiap percobaan. 
+Hal ini terjadi karena program tersebut mengalami kondisi balapan (race condition) di mana task1 dan task2 berjalan secara paralel dan keduanya mencoba 
+memperbarui nilai variabel global yang sama tepat sebelum selesai. Karena penjadwal sistem operasi (OS scheduler) menentukan urutan eksekusi thread secara acak, 
+thread yang terakhir melakukan penulisan nilai ke g1 sebelum proses berakhir akan menjadi penentu nilai akhir yang tercetak di layar. Selain itu, Kita 
+akan melihat output pesan count dari kedua tugas muncul secara bergantian atau acak setiap detiknya karena keduanya menggunakan fungsi sleep(1) di dalam loop 
+masing-masing.
+
+6. Global variable g1 is the variable that is seen by all threads in this program. All threads can
+communicate using global variables.
+Is the final value of g1 always the same each time the program is run? Explain!
+=>
+Nilai akhir dari variabel global g1 tidak selalu sama setiap kali program dijalankan karena adanya fenomena yang disebut dengan race condition atau kondisi balapan. 
+Meskipun kedua thread berjalan secara bersamaan, urutan eksekusi instruksi terakhir dari masing-masing fungsi (g1 = 10 pada task1 dan g1 = 20 pada task2) 
+ditentukan sepenuhnya oleh penjadwal sistem operasi (OS scheduler) yang bersifat non-deterministik. Jika task1 menjadi thread yang paling terakhir 
+mengeksekusi baris penugasan nilai sebelum program selesai, maka nilai g1 yang tercetak adalah 10, namun jika task2 yang mengeksekusi paling akhir, 
+maka nilainya menjadi 20. Karena tidak ada mekanisme sinkronisasi seperti mutex atau semaphore untuk mengatur urutan penulisan ke variabel global tersebut, 
+hasil akhir program akan bergantung pada thread mana yang "menang" dalam balapan eksekusi di setiap pengujiannya.
+
+7. Compile this program. Before running the program, determine what the final value of cnt should be.
+After running, what is the value of cnt?
+=>
+Nilai akhir cnt yang diharapkan adalah 20.000.000, karena konstanta NITERS didefinisikan sebesar 10.000.000 dan terdapat dua thread yang masing-masing 
+melakukan inkrementasi (cnt++) sebanyak jumlah iterasi tersebut. Namun, setelah program dijalankan, nilai cnt yang dihasilkan 
+hampir pasti akan kurang dari 20.000.000 dan program akan mencetak pesan "Wrong..." karena adanya fenomena race condition. 
+Hal ini terjadi karena kedua thread mengakses dan memodifikasi variabel global yang sama secara bersamaan tanpa mekanisme pengamanan, 
+sehingga operasi pembacaan dan penulisan nilai di tingkat memori sering kali saling tumpang tindih dan menyebabkan banyak proses penambahan nilai menjadi 
+hilang atau tidak tercatat.

@@ -1,0 +1,83 @@
+1. What happens when the program runs?
+=>
+Program akan mencetak nilai semaphore sebanyak 10 kali, lalu memanggil sem_wait() yang menurunkan nilai semaphore dari 1 menjadi 0. 
+Karena sem_wait() dipanggil terus tanpa sem_post(), pada iterasi kedua semaphore bernilai 0 sehingga program akan terblokir (blocking) dan prosesnya "hang" atau 
+berhenti menunggu selamanya — hal ini bisa diverifikasi dengan ps axj | grep praksem-1 yang akan menampilkan proses masih berjalan dalam status sleep/wait.
+
+2. What happens after adding sem_post(&semid) after sem_wait(&semid)?
+=>
+sem_post() ditambahkan setelah sem_wait(), program tidak lagi terblokir karena setiap kali semaphore diturunkan oleh sem_wait(), 
+langsung dinaikkan kembali oleh sem_post(), sehingga nilainya selalu kembali ke 1. Akibatnya semua 10 iterasi loop selesai tanpa hambatan dan 
+program berjalan normal hingga selesai.
+
+3. Note the values used as arguments to sem_init() — Explain!
+=>
+praksem-2.c, sem_init() menggunakan argumen pshared = 0 yang berarti semaphore hanya digunakan antar thread dalam satu proses, 
+bukan antar proses berbeda. Argumen nilai awal (value) dipilih sedemikian rupa untuk mengatur urutan eksekusi thread — misalnya 
+semaphore pertama diinisialisasi 1 dan kedua 0, sehingga thread pertama berjalan dulu dan memberi sinyal ke thread kedua untuk melanjutkan eksekusinya secara 
+bergiliran dan terkoordinasi.
+
+4. How many processes are created?
+=>
+Program membuat 2 proses — satu proses induk (parent) dan satu proses anak (child) melalui pemanggilan fork(). 
+Kedua proses ini berjalan secara konkuren dan mengakses variabel shared *ptr (di shared memory) secara bersamaan, 
+sehingga berpotensi menyebabkan race condition pada operasi ++(*ptr) yang merupakan critical section-nya.
+
+5. What variables and resources are accessed simultaneously by each process?
+=>
+Kedua proses (parent dan child) mengakses secara bersamaan variabel *ptr yang disimpan di shared memory (shmget/shmat). 
+Variabel inilah sumber race condition karena operasi increment ++(*ptr) bukan atomic — terdiri dari tiga langkah read-modify-write yang bisa 
+terganggu oleh proses lain di tengah eksekusi.
+
+6. What instructions are in the critical section?
+=>
+Instruksi yang berada di critical section adalah value = ++(*ptr) beserta printf yang menampilkan hasilnya. 
+Bagian ini harus dilindungi karena kedua proses membaca dan memodifikasi lokasi memori yang sama (*ptr) secara bersamaan, 
+yang dapat menghasilkan nilai yang tidak konsisten jika dieksekusi tanpa mutual exclusion.
+
+7. What are the possible outcomes? Does a race condition occur?
+=>
+Hasil akhir value seharusnya 1.000.000 (500.000 dari parent + 500.000 dari child). 
+Namun karena race condition, hasil aktual bisa lebih kecil dari 1.000.000 secara tidak konsisten setiap kali dijalankan. 
+Race condition terjadi ketika kedua proses membaca nilai *ptr yang sama sebelum salah satunya sempat menuliskan hasil increment-nya kembali ke memori.
+
+8. Explain the second argument for sem_init() — perbedaan dengan praksem-2.c!
+=>
+Pada praksem-3.c, argumen kedua sem_init() bernilai 1 (bukan 0 seperti di praksem-2.c). 
+Nilai pshared = 1 berarti semaphore dapat digunakan untuk sinkronisasi antar proses berbeda (bukan hanya antar thread), 
+dan semaphore harus ditempatkan di shared memory agar bisa diakses oleh proses parent maupun child. Sedangkan nilai 0 pada praksem-2.c 
+hanya berlaku untuk thread dalam satu proses yang sama.
+
+9. server.c & client.c: Explain what these two programs do!
+=>
+Program server.c menulis karakter 'A' hingga 'Z' ke shared memory satu per satu dengan proteksi semaphore, 
+lalu menunggu hingga client selesai membaca (ditandai karakter '*'). Program client.c menunggu hingga server mulai mengisi data (mendeteksi karakter pertama bukan 'A'), 
+lalu membaca dan mencetak isi shared memory karakter per karakter menggunakan putchar(), 
+sehingga keduanya bekerja seperti producer-consumer yang berbagi memori dengan sinkronisasi semaphore.
+
+10. Explain the purpose of using a semaphore variable mutex in this program!
+=>
+Semaphore mutex digunakan untuk melindungi akses ke shared memory agar hanya satu proses (server atau client) yang boleh membaca/menulis pada satu waktu. 
+Tanpa mutex, server bisa menulis karakter baru ke lokasi yang sedang dibaca client sehingga client bisa mendapatkan data yang korup atau tidak lengkap — mutex 
+memastikan operasi baca dan tulis dilakukan secara eksklusif dan berurutan.
+
+11. How does the server wait for the client?
+=>
+Server menunggu client dengan cara polling aktif menggunakan loop while(*shm != '*') { sleep(1); } — 
+server terus memeriksa apakah client sudah menuliskan karakter '*' ke shared memory sebagai tanda selesai. 
+Ini adalah mekanisme busy-wait sederhana yang bisa digantikan dengan semaphore agar lebih efisien dan tidak memboroskan CPU.
+
+12. Practicum 5.3 — Does the final result match your expectations?
+=>
+Ya, hasil akhir sesuai ekspektasi yaitu counter = 200000. Dengan mutex, hanya satu thread yang boleh masuk ke critical region (counter++) pada satu waktu, 
+sehingga tidak ada operasi increment yang "hilang" akibat race condition. Tanpa mutex, hasilnya bisa bervariasi dan lebih kecil dari 
+200000 karena kedua thread bisa membaca nilai counter yang sama sebelum salah satunya menuliskan hasil incrementnya.
+
+13. Explain some of the differences between semaphores and pthread mutexes!
+=>
+Perbedaan utama antara semaphore dan pthread mutex terletak pada kepemilikan dan nilai counter-nya. 
+Mutex bersifat ownership-based — hanya thread yang melakukan lock yang boleh melakukan unlock, dan nilainya hanya binary (locked/unlocked), 
+sehingga cocok untuk mutual exclusion sederhana. Semaphore tidak memiliki konsep kepemilikan, thread mana pun bisa melakukan sem_post(), 
+dan bisa bernilai lebih dari 1 (counting semaphore) sehingga lebih fleksibel untuk skenario seperti membatasi akses ke N resource sekaligus atau 
+koordinasi sinyal antar thread/proses yang berbeda.
+

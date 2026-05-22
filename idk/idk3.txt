@@ -1,0 +1,344 @@
+================================================================
+        CHEATSHEET OPERATING SYSTEM — IF260L
+        Topic: Process, IPC, Synchronization, Threads
+================================================================
+
+----------------------------------------------------------------
+1. FORK & PROCESS HIERARCHY
+----------------------------------------------------------------
+
+TEMPLATE DASAR FORK:
+--------------------
+pid_t pid = fork();
+
+if (pid < 0)  { /* fork gagal */ }
+if (pid == 0) { /* CHILD process */ }
+if (pid > 0)  { /* PARENT process */ }
+
+HIERARKI A -> B -> C (linear):
+-------------------------------
+int main() {
+    pid_t pid_b = fork();
+    if (pid_b == 0) {
+        // Process B
+        pid_t pid_c = fork();
+        if (pid_c == 0) {
+            // Process C
+            exit(0);
+        }
+        waitpid(pid_c, NULL, 0);
+        exit(0);
+    }
+    waitpid(pid_b, NULL, 0);
+    // Process A selesai
+}
+
+HIERARKI A -> (B, C) paralel, urutan B dulu baru C:
+----------------------------------------------------
+pid_t pid_c = fork();   // Fork C dulu
+if (pid_c == 0) { /* Process C */ exit(0); }
+
+pid_t pid_b = fork();   // Fork B
+if (pid_b == 0) { /* Process B */ exit(0); }
+
+waitpid(pid_b, NULL, 0);  // Tunggu B dulu
+waitpid(pid_c, NULL, 0);  // Baru C
+
+INFO PROCESS:
+-------------
+getpid()   -> PID proses ini
+getppid()  -> PID parent proses ini
+
+WAIT VARIANTS:
+--------------
+wait(NULL)              -> tunggu child manapun
+waitpid(pid, NULL, 0)   -> tunggu child spesifik
+waitpid(pid, &status, 0)
+  WIFEXITED(status)     -> cek apakah exit normal
+  WEXITSTATUS(status)   -> ambil exit code child
+
+----------------------------------------------------------------
+2. ZOMBIE & ORPHAN
+----------------------------------------------------------------
+
+ZOMBIE PROCESS:
+---------------
+- Child sudah selesai, parent BELUM wait()
+- Status: <defunct> di ps
+- Solusi: selalu panggil wait() / waitpid() di parent
+
+Buat zombie (sengaja):
+    if (fork() == 0) { exit(0); }   // Child langsung mati
+    sleep(10);                        // Parent tidak wait -> zombie selama 10 detik
+    wait(NULL);                       // Zombie bersih
+
+ORPHAN PROCESS:
+---------------
+- Parent mati duluan, child masih jalan
+- OS otomatis re-parent child ke init (PID 1)
+- Tidak berbahaya
+
+Buat orphan (sengaja):
+    if (fork() == 0) {
+        sleep(5);                     // Child masih jalan
+        printf("PPID=%d\n", getppid()); // PPID = 1 (init)
+        exit(0);
+    }
+    exit(0);  // Parent langsung mati
+
+----------------------------------------------------------------
+3. SHARED MEMORY (SHM)
+----------------------------------------------------------------
+
+HEADER: #include <sys/ipc.h>, <sys/shm.h>
+
+ALUR: shmget -> shmat -> [baca/tulis] -> shmdt -> shmctl(RMID)
+
+// Buat / akses shared memory
+int shmid = shmget(KEY, sizeof(DataType), IPC_CREAT | 0666);
+
+// Attach ke address space
+DataType *data = (DataType *)shmat(shmid, NULL, 0);
+
+// Gunakan seperti pointer biasa
+data->field = value;
+
+// Detach setelah selesai
+shmdt(data);
+
+// Hapus shared memory
+shmctl(shmid, IPC_RMID, NULL);
+
+TIPS:
+- Pakai struct untuk banyak variabel sekaligus
+- Selalu cleanup (IPC_RMID) di akhir program
+- Kalau program di-kill paksa, SHM tersisa -> cleanup manual:
+    ipcrm -M <KEY>   atau
+    int old = shmget(KEY, size, 0666);
+    if (old >= 0) shmctl(old, IPC_RMID, NULL);
+
+----------------------------------------------------------------
+4. SEMAPHORE (SEM)
+----------------------------------------------------------------
+
+HEADER: #include <sys/sem.h>
+
+ALUR: semget -> semctl(SETVAL) -> semop(wait/signal) -> semctl(IPC_RMID)
+
+// Buat semaphore (1 = binary/mutex)
+int semid = semget(KEY, 1, IPC_CREAT | 0666);
+semctl(semid, 0, SETVAL, 1);  // Init nilai = 1
+
+// WAIT (P) — kunci, nilai -1
+void sem_wait_op(int semid, int sem_num) {
+    struct sembuf op = {sem_num, -1, 0};
+    semop(semid, &op, 1);
+}
+
+// SIGNAL (V) — buka, nilai +1
+void sem_signal_op(int semid, int sem_num) {
+    struct sembuf op = {sem_num, 1, 0};
+    semop(semid, &op, 1);
+}
+
+// Hapus semaphore
+semctl(semid, 0, IPC_RMID);
+
+POLA PENGGUNAAN:
+----------------
+sem_wait_op(semid, 0);   // LOCK — hanya 1 process masuk
+// --- critical section ---
+data->value += 1;
+// --- end critical section ---
+sem_signal_op(semid, 0); // UNLOCK
+
+TIPS:
+- sem_num = index semaphore (mulai 0)
+- SETVAL = inisialisasi nilai awal
+- Nilai 1 = mutex (hanya 1 yang bisa masuk)
+- Nilai N = counting semaphore (N bisa masuk bersamaan)
+
+----------------------------------------------------------------
+5. PRODUCER-CONSUMER PATTERN (SHM + SEM)
+----------------------------------------------------------------
+
+Pola umum producer-consumer dengan 3 semaphore:
+- mutex   : melindungi akses shared memory (init=1)
+- empty   : slot kosong tersedia (init=MAX)
+- full    : slot terisi (init=0)
+
+PRODUCER:
+    sem_wait(empty);   // tunggu ada slot kosong
+    sem_wait(mutex);   // lock
+    // tambah item ke buffer
+    sem_signal(mutex); // unlock
+    sem_signal(full);  // beritahu consumer ada item
+
+CONSUMER:
+    sem_wait(full);    // tunggu ada item
+    sem_wait(mutex);   // lock
+    // ambil item dari buffer
+    sem_signal(mutex); // unlock
+    sem_signal(empty); // beritahu producer ada slot kosong
+
+----------------------------------------------------------------
+6. PTHREAD & MUTEX
+----------------------------------------------------------------
+
+HEADER: #include <pthread.h>
+COMPILE: gcc file.c -o file -lpthread
+
+BUAT & JALANKAN THREAD:
+------------------------
+pthread_t tid;
+pthread_create(&tid, NULL, fungsi_thread, (void*)arg);
+pthread_join(tid, NULL);  // Tunggu thread selesai
+
+void *fungsi_thread(void *arg) {
+    int *data = (int *)arg;
+    // ... kerja thread ...
+    return NULL;
+}
+
+MUTEX:
+------
+pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+
+pthread_mutex_lock(&mutex);    // LOCK
+// --- critical section ---
+shared_var++;
+// --- end critical section ---
+pthread_mutex_unlock(&mutex);  // UNLOCK
+
+pthread_mutex_destroy(&mutex); // Cleanup
+
+BUAT BANYAK THREAD (array):
+----------------------------
+#define N 3
+pthread_t threads[N];
+int ids[N];
+
+for (int i = 0; i < N; i++) {
+    ids[i] = i;
+    pthread_create(&threads[i], NULL, fungsi, &ids[i]);
+}
+for (int i = 0; i < N; i++) {
+    pthread_join(threads[i], NULL);
+}
+
+GLOBAL VARIABLE AMAN DENGAN MUTEX:
+-----------------------------------
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+int counter = 0;
+
+void *increment(void *arg) {
+    pthread_mutex_lock(&lock);
+    counter++;  // aman dari race condition
+    pthread_mutex_unlock(&lock);
+    return NULL;
+}
+
+----------------------------------------------------------------
+7. RACE CONDITION & CRITICAL SECTION
+----------------------------------------------------------------
+
+RACE CONDITION terjadi ketika:
+- 2+ process/thread akses shared resource bersamaan
+- Tanpa sinkronisasi -> hasil tidak deterministik
+
+Contoh race condition:
+    // Thread 1 dan Thread 2 jalankan ini bersamaan
+    counter++;  // TIDAK AMAN! (read-modify-write, bisa overlap)
+
+CRITICAL SECTION = bagian kode yang hanya boleh dijalankan
+                   oleh SATU process/thread pada satu waktu
+
+Solusi: lindungi dengan mutex atau semaphore
+
+4 SYARAT CRITICAL SECTION (Peterson's):
+1. Mutual Exclusion  — hanya 1 yang boleh masuk
+2. Progress          — kalau tidak ada yang pakai, harus bisa masuk
+3. Bounded Waiting   — tidak boleh nunggu selamanya
+4. No Busy Waiting   — jangan polling terus (gunakan sleep/block)
+
+----------------------------------------------------------------
+8. CLASSICAL SYNCHRONIZATION PROBLEMS
+----------------------------------------------------------------
+
+PRODUCER-CONSUMER:
+  - Producer tambah item ke buffer terbatas
+  - Consumer ambil item dari buffer
+  - Masalah: buffer penuh (producer tunggu) / kosong (consumer tunggu)
+
+READERS-WRITERS:
+  - Banyak reader boleh baca bersamaan
+  - Writer harus exclusive (tidak boleh ada reader/writer lain)
+  - Masalah: starvation writer atau reader
+
+DINING PHILOSOPHERS:
+  - 5 filosof, 5 garpu, perlu 2 garpu untuk makan
+  - Masalah: DEADLOCK jika semua ambil garpu kiri bersamaan
+  - Solusi: asimetri (filosof terakhir ambil kanan dulu),
+            atau max 4 yang boleh duduk, atau semaphore ordering
+
+SLEEPING BARBER:
+  - 1 barber, N kursi tunggu
+  - Barber tidur kalau tidak ada pelanggan
+  - Pelanggan pergi kalau kursi penuh
+  - Masalah: sinkronisasi bangun barber & manajemen kursi
+
+----------------------------------------------------------------
+9. DEADLOCK
+----------------------------------------------------------------
+
+4 KONDISI DEADLOCK (semua harus terpenuhi):
+1. Mutual Exclusion  — resource tidak bisa dishare
+2. Hold and Wait     — pegang resource, tunggu yang lain
+3. No Preemption     — resource tidak bisa direbut paksa
+4. Circular Wait     — ada rantai circular P1->P2->...->P1
+
+SOLUSI DEADLOCK:
+- Prevention : hilangkan salah satu dari 4 kondisi
+- Avoidance  : Banker's Algorithm
+- Detection  : deteksi & recovery (kill process)
+- Ignore     : Ostrich Algorithm (pura-pura tidak terjadi)
+
+----------------------------------------------------------------
+10. QUICK REFERENCE — HEADER FILES
+----------------------------------------------------------------
+
+#include <stdio.h>      // printf, scanf
+#include <stdlib.h>     // exit, malloc, rand, srand
+#include <unistd.h>     // fork, getpid, getppid, sleep, usleep
+#include <sys/types.h>  // pid_t
+#include <sys/wait.h>   // wait, waitpid, WIFEXITED, WEXITSTATUS
+#include <sys/ipc.h>    // IPC_CREAT, IPC_RMID
+#include <sys/shm.h>    // shmget, shmat, shmdt, shmctl
+#include <sys/sem.h>    // semget, semop, semctl, sembuf
+#include <pthread.h>    // pthread_t, pthread_create, pthread_join
+#include <signal.h>     // signal, SIGINT, SIGTERM, kill
+#include <time.h>       // time (untuk srand seed)
+#include <string.h>     // strcpy, strlen, strcspn
+#include <ctype.h>      // toupper, tolower
+
+----------------------------------------------------------------
+11. COMPILE & RUN COMMANDS
+----------------------------------------------------------------
+
+Compile biasa:
+    gcc file.c -o output
+
+Compile dengan pthread:
+    gcc file.c -o output -lpthread
+
+Jalankan:
+    ./output
+
+Cek zombie process:
+    ps aux | grep defunct
+
+Cleanup IPC manual (kalau program di-kill paksa):
+    ipcrm -M 0x1234    # hapus shared memory by key
+    ipcrm -S 0x5678    # hapus semaphore by key
+    ipcs               # lihat semua IPC yang aktif
+

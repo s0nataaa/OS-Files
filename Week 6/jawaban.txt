@@ -1,0 +1,81 @@
+1. Before running the program, determine what the final value of cnt should be.
+=>
+Secara teoritis, nilai akhir cnt seharusnya adalah 20.000.000, karena dua thread masing-masing menjalankan loop sebanyak NITERS = 10.000.000 kali 
+dan setiap iterasi menaikkan cnt sebesar 1, sehingga total kenaikan yang diharapkan adalah 10.000.000 × 2 = 20.000.000.
+
+2. After running, what is the value of cnt?
+=>
+Setelah dijalankan, nilai cnt hampir pasti kurang dari 20.000.000 dan hasilnya tidak konsisten setiap kali program dijalankan. 
+Hal ini terjadi karena operasi cnt++ tidak atomik — di level assembly terdiri dari tiga langkah: load nilai dari memori, tambah 1, lalu store kembali. 
+Ketika dua thread melakukan ini secara bersamaan tanpa proteksi, salah satu hasil kenaikan bisa tertimpa oleh thread lain sehingga sebagian increment hilang.
+
+3. Define the critical region of this program, explain the observed race condition, and how to fix it.
+=>
+Critical region program ini adalah baris cnt++ di dalam fungsi count(), karena di sinilah shared variable cnt diakses dan dimodifikasi oleh kedua thread secara bersamaan.
+ Race condition terjadi karena tidak ada mekanisme mutual exclusion yang menjamin hanya satu thread yang boleh mengeksekusi baris tersebut dalam satu waktu, 
+ akibatnya dua thread bisa membaca nilai cnt yang sama, menambah keduanya, lalu menyimpan hasil yang sama sehingga salah satu kenaikan hilang. 
+ Cara memperbaikinya adalah dengan membungkus cnt++ menggunakan mutex — pthread_mutex_lock() sebelum dan pthread_mutex_unlock() 
+ sesudahnya — seperti yang dilakukan di prak6-2.c.
+
+4. Does the final value of cnt match your expectation? Does the program seem slower when run?
+=>
+Ya, setelah menggunakan mutex, nilai akhir cnt akan selalu tepat 20.000.000 sesuai ekspektasi, 
+karena hanya satu thread yang bisa mengeksekusi cnt++ pada satu waktu sehingga tidak ada increment yang hilang. 
+Namun program terasa lebih lambat dibanding prak6-1, karena setiap iterasi harus menunggu giliran mengakses mutex — ada 
+overhead dari operasi lock dan unlock sebanyak 20.000.000 kali, ditambah waktu tunggu antar thread yang harus antre masuk ke critical region.
+
+5. What happens if pthread_mutex_lock() is run twice consecutively?
+=>
+Jika pthread_mutex_lock() dipanggil dua kali berturut-turut oleh thread yang sama pada mutex biasa (non-recursive), 
+thread tersebut akan deadlock dengan dirinya sendiri. Thread pertama berhasil mengunci mutex, 
+lalu saat mencoba mengunci lagi ia akan memblokir diri sendiri karena menunggu mutex dilepas — padahal mutex tersebut sedang dipegang olehnya sendiri dan 
+tidak ada yang bisa melepasnya, sehingga program berhenti selamanya.
+
+6. What happens if pthread_mutex_unlock() is not included?
+=>
+Jika pthread_mutex_unlock() tidak dipanggil, mutex tidak pernah dilepas setelah thread selesai menggunakan critical region. 
+Akibatnya, thread lain yang menunggu di pthread_mutex_lock() akan terblokir selamanya karena mutex tidak pernah tersedia, 
+sehingga program tidak akan pernah selesai — ini merupakan kondisi deadlock.
+
+7. Discuss the differences between this mutex facility and the implementation of mutex using a semaphore.
+=>
+pthread_mutex_t adalah primitif yang dirancang khusus untuk mutual exclusion antar thread dalam satu proses, 
+dengan fitur seperti ownership (hanya thread yang mengunci yang boleh membuka) dan deteksi error bawaan. 
+Sedangkan mutex yang diimplementasi menggunakan semaphore (binary semaphore bernilai 0 atau 1) lebih fleksibel karena semaphore tidak memiliki 
+konsep ownership — thread mana pun bisa melakukan sem_post() meski bukan yang melakukan sem_wait(). 
+Selain itu, semaphore juga bisa digunakan untuk sinkronisasi antar proses berbeda, 
+sedangkan pthread_mutex_t secara default hanya untuk antar thread dalam satu proses yang sama.
+
+8. Run both programs (prak6-2 and prak6-2-busy) and observe CPU utilization using top. Which one uses more CPU?
+=>
+prak6-2-busy menggunakan CPU jauh lebih banyak dibanding prak6-2. Hal ini karena prak6-2-busy menggunakan busy-waiting — thread yang menunggu mutex terus-menerus 
+memanggil pthread_mutex_trylock() dalam loop tanpa berhenti, sehingga mengonsumsi CPU cycle secara aktif meski tidak melakukan pekerjaan berguna. 
+Sebaliknya, prak6-2 menggunakan blocking wait di mana thread yang menunggu akan disuspend oleh OS dan tidak mengonsumsi CPU hingga mutex tersedia.
+
+9. If pthread_mutex_unlock() is not included in prak6-2-busy.c, will the program still run? Will the program complete? What is the name of this phenomenon?
+=>
+Program akan tetap bisa dijalankan dan bahkan thread pertama yang berhasil mendapatkan mutex akan berjalan normal, 
+namun program tidak akan pernah selesai. Thread yang tidak mendapat mutex akan terus berputar dalam loop while(trylock == EBUSY) tanpa henti karena 
+mutex tidak pernah dilepas, mengonsumsi 100% CPU tanpa kemajuan. Fenomena ini disebut livelock atau lebih tepatnya starvation — thread terus aktif dan "berjalan" tapi 
+tidak pernah membuat progress menuju penyelesaian.
+
+10. Compile and run. What happens?
+=>
+Ketika prak6-3.c dikompilasi dan dijalankan, program akan mengalami deadlock dan berhenti merespons. 
+Hal ini terjadi karena Thread 1 mengunci mutex_1 lalu mencoba mengunci mutex_2, sementara Thread 2 mengunci mutex_2 lalu mencoba mengunci mutex_1 — jika 
+keduanya berjalan bersamaan dan masing-masing sudah memegang satu mutex, keduanya akan saling menunggu mutex yang dipegang oleh pihak lain selamanya, 
+membentuk circular wait yang tidak bisa diselesaikan.
+
+11. Which instructions are in the critical region? How can deadlocks be avoided?
+=>
+Critical region pada prak6-3.c adalah seluruh blok di antara lock pertama dan unlock terakhir di masing-masing thread, 
+yaitu dari pthread_mutex_lock(&mutex_1) hingga pthread_mutex_unlock(&mutex_1) pada Thread 1, dan dari pthread_mutex_lock(&mutex_2) 
+hingga pthread_mutex_unlock(&mutex_2) pada Thread 2 — termasuk operasi printf di dalamnya. Deadlock dapat dihindari dengan menerapkan consistent lock ordering, 
+yaitu memastikan kedua thread selalu mengunci mutex dalam urutan yang sama (misalnya selalu mutex_1 dulu baru mutex_2), sehingga kondisi circular wait tidak bisa terbentuk.
+
+12. Here is an example of an implementation of the dining philosophers problem where deadlock can occur. Explain!
+=>
+Deadlock pada kode dining philosophers tersebut terjadi karena semua filsuf menggunakan strategi yang sama: mengambil garpu kiri (forks[left_fork]) terlebih dahulu, 
+baru kemudian mencoba mengambil garpu kanan (forks[right_fork]). Jika kelima filsuf secara bersamaan berhasil mengambil garpu kiri masing-masing, 
+setiap filsuf akan memegang satu garpu dan menunggu garpu kanan yang sedang dipegang oleh tetangganya — membentuk circular wait yang merupakan salah satu dari 
+empat kondisi Coffman penyebab deadlock, sehingga tidak ada satu pun filsuf yang bisa makan dan program berhenti selamanya.

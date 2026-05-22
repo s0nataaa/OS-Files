@@ -1,0 +1,82 @@
+1. Practicum 12.1, Study and explain the purpose of this program
+=>
+Program prak12-1.c mendemonstrasikan penggunaan I/O system calls tingkat rendah di Linux.
+Program membuka (atau membuat) file dummy.txt dengan flag O_RDWR | O_CREAT | O_TRUNC,
+lalu menulis string "1234567890" sepanjang 10 byte ke file tersebut menggunakan write().
+Setelah itu, fsync() dipanggil untuk memastikan data ter-flush dari buffer kernel ke storage fisik,
+kemudian lseek() digunakan untuk memindahkan file offset kembali ke posisi awal (offset 0, SEEK_SET),
+lalu read() membaca 10 byte dari file ke buffer my_read_str, dan hasilnya dicetak ke stdout via printf().
+Secara keseluruhan, program ini menunjukkan siklus penuh write -> sync -> seek -> read menggunakan
+system calls langsung tanpa library stdio.
+
+2. Apakah memanggil fsync() tidak diperlukan dalam program ini?
+=>
+fsync() sebenarnya tidak diperlukan dalam konteks program ini karena tujuan fsync() adalah memastikan
+data yang sudah di-write benar-benar tersimpan ke storage fisik (disk), ini penting untuk durabilitas data
+jika terjadi crash. Namun dalam program ini, read() dilakukan pada file descriptor yang sama dalam proses
+yang sama, dan kernel sudah menjamin bahwa data yang baru di-write akan terlihat oleh read() berikutnya
+pada fd yang sama karena buffer cache kernel bersifat koheren. Jadi fsync() di sini redundant, data sudah
+ada di page cache dan read() akan membacanya dari sana, bukan dari disk fisik. fsync() baru benar-benar
+dibutuhkan jika kita ingin menjamin persistensi data sebelum program crash atau sebelum proses lain
+membaca file tersebut dari disk.
+
+3. Eksperimen modifikasi, Replace O_TRUNC dengan O_APPEND
+=>
+Ketika O_TRUNC diganti dengan O_APPEND, perilaku program berubah secara signifikan: setiap kali program
+dijalankan, string "1234567890" tidak lagi menimpa isi file lama melainkan ditambahkan di akhir file.
+Flag O_APPEND memaksa setiap operasi write() untuk selalu memindahkan offset ke akhir file terlebih dahulu
+secara atomik sebelum menulis, sehingga jika program dijalankan dua kali, isi dummy.txt akan menjadi
+"12345678901234567890". Namun perlu diperhatikan bahwa lseek(fd, 0, SEEK_SET) setelahnya tetap valid,
+offset dipindahkan ke awal, sehingga read() tetap membaca 10 byte pertama dari file yaitu "1234567890"
+yang pertama kali ditulis, bukan yang terakhir di-append.
+
+4. Eksperimen modifikasi, Vary the data reading position using lseek()
+=>
+Dengan memvariasikan argumen offset pada lseek(), kita bisa mengontrol dari posisi mana read() mulai membaca.
+Misalnya lseek(fd, 5, SEEK_SET) akan memindahkan offset ke byte ke-5, sehingga read() membaca "67890"
+bukan "1234567890" penuh. Menggunakan SEEK_CUR memungkinkan pergerakan relatif dari posisi saat ini,
+sedangkan SEEK_END memungkinkan offset dihitung mundur dari akhir file (misal lseek(fd, -5, SEEK_END)
+juga membaca "67890"). Ini menunjukkan fleksibilitas lseek() sebagai mekanisme random access pada file,
+berbeda dengan sequential read yang hanya bisa maju.
+
+5. Eksperimen modifikasi, Replace printf() dengan I/O system call yang menghasilkan output sama
+=>
+printf("String read = %s.\n", my_read_str) dapat digantikan dengan dua panggilan write() langsung ke file
+descriptor 1 (stdout). Namun karena write() tidak mendukung format string seperti printf, kita perlu
+membangun string output terlebih dahulu menggunakan snprintf() ke buffer sementara, lalu write(1, buf, len)
+ke stdout. Alternatifnya bisa menggunakan dua write() terpisah: satu untuk prefix "String read = ",
+satu untuk my_read_str, dan satu untuk ".\n". Hasilnya identik secara visual, namun perbedaan mendasarnya
+adalah write() adalah system call langsung tanpa buffering, sedangkan printf() menggunakan stdio yang
+memiliki user-space buffer, artinya write() bisa lebih mahal jika dipanggil berkali-kali dalam jumlah kecil
+karena setiap call memicu context switch ke kernel.
+
+6. Practicum 12.2, Dari eksperimen data copying, kesimpulan apa yang bisa diambil?
+=>
+Dari eksperimen dd dengan berbagai block size untuk total data yang sama (~2MB), dapat disimpulkan bahwa
+semakin besar block size, semakin cepat proses penyalinan data karena jumlah system call write() yang
+diperlukan berkurang drastis, bs=1 membutuhkan 2.097.152 system calls sedangkan bs=8192 hanya membutuhkan
+256 system calls, sehingga overhead context switching antara user space dan kernel space jauh lebih kecil.
+Ini terlihat jelas pada penurunan system time seiring naiknya block size. Kesimpulan ini menjadi landasan
+mengapa stdio (standard C library) mengimplementasikan user-buffered I/O: dengan mengakumulasi data di
+buffer user-space dan baru memanggil write() saat buffer penuh atau di-flush, stdio secara efektif
+mensimulasikan block-size I/O yang efisien tanpa programmer harus mengurus ukuran block secara manual.
+
+7. Practicum 12.3, Are the file contents readable using the memory pointer?
+=>
+Ya, isi file dapat dibaca menggunakan memory pointer hasil mmap(). Setelah mmap() berhasil dipanggil
+dengan flag PROT_READ dan MAP_SHARED, kernel memetakan isi file langsung ke virtual address space proses,
+sehingga pointer src bertipe char* dapat diakses seperti array karakter biasa, printf("%s", src) akan
+mencetak seluruh isi file seolah-olah membaca string dari memori. Ini dimungkinkan karena mmap()
+memanfaatkan mekanisme on-demand paging: halaman memori yang berkorespondensi dengan isi file di-load
+ke RAM hanya ketika diakses, dan kernel menjamin sinkronisasi antara memory mapping tersebut dengan konten
+file di disk.
+
+8. Modifikasi prak12-3, Write to file using memory pointer so contents become the reverse
+=>
+Untuk membalik isi file menggunakan memory pointer, file harus dibuka dengan O_RDWR dan mmap() dipanggil
+dengan PROT_READ | PROT_WRITE serta MAP_SHARED agar perubahan di memori langsung tercermin di file.
+Setelah itu, kita cukup melakukan in-place reverse pada array karakter yang ditunjuk src, swap src[0]
+dengan src[len-1], src[1] dengan src[len-2], dan seterusnya hingga tengah array, tanpa perlu memanggil
+write() sama sekali. Karena flag MAP_SHARED digunakan, modifikasi pada pointer otomatis di-sync ke file
+oleh kernel, dan setelah munmap() dipanggil semua perubahan dijamin sudah tersimpan. Ini adalah keunggulan
+utama mmap() dibanding read()/write() konvensional: manipulasi file cukup dengan operasi memori biasa.

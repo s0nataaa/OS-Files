@@ -1,0 +1,22 @@
+1. Advantages and disadvantages of SSTF and SCAN?
+=>
+SSTF (Shortest Seek Time First) bekerja dengan selalu melayani request yang jaraknya paling dekat dari posisi head saat ini, 
+sehingga total seek time cenderung lebih kecil dibanding algoritma sederhana seperti FCFS dan performanya cukup baik untuk beban kerja ringan. 
+Namun kelemahan utama SSTF adalah potensi starvation request yang berada jauh dari posisi head bisa terus-menerus tertunda selama ada request lain yang lebih dekat, 
+sehingga tidak adil untuk semua request. 
+SCAN (Elevator) mengatasi masalah starvation ini dengan cara menggerakkan head secara linear dari satu ujung ke ujung lain dan melayani semua request yang dilewati, 
+lalu berbalik arah — mirip cara kerja lift/elevator. Keunggulan SCAN adalah lebih adil karena setiap request pasti akan dilayani dalam satu atau dua sweep, 
+dan performa totalnya cukup konsisten. Kelemahannya, request di dekat ujung yang baru saja dilewati harus menunggu head berjalan ke ujung lain dan kembali lagi, s
+ehingga wait time-nya tidak seragam — request di tengah disk cenderung mendapat layanan lebih cepat dibanding yang di pinggir.
+
+2. How do C-SCAN and LOOK work, and what performance improvements do they offer compared to SCAN?
+=>
+C-SCAN (Circular SCAN) merupakan variasi dari SCAN yang mengatasi ketidakseragaman wait time dengan cara, 
+setelah head mencapai ujung disk (cylinder 199), head langsung kembali ke ujung awal (cylinder 0) tanpa melayani request apapun selama perjalanan balik tersebut, 
+lalu mulai sweep kembali ke arah yang sama — sehingga head hanya bergerak dalam satu arah saja untuk melayani request, 
+membuat wait time lebih seragam dan adil bagi semua cylinder. LOOK adalah variasi dari SCAN yang lebih efisien, 
+alih-alih selalu berjalan sampai ujung fisik disk (0 atau 199), head hanya bergerak sampai request terjauh di arah tersebut lalu langsung berbalik, 
+sehingga tidak ada gerakan sia-sia ke ujung disk yang kosong request. C-LOOK menggabungkan keduanya: head hanya bergerak sampai request terjauh di satu arah, 
+lalu langsung loncat ke request paling rendah di arah sebaliknya tanpa melewati seluruh disk. Peningkatan performa utama dari C-SCAN dan LOOK dibanding SCAN adalah 
+pengurangan total seek distance yang tidak perlu serta distribusi wait time yang lebih merata, membuat keduanya lebih cocok untuk sistem dengan beban disk yang tinggi 
+dan bervariasi.

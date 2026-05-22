@@ -1,0 +1,17 @@
+1. Does increasing the number of frames always reduce the number of page faults? (Practicum 9.1)
+Tidak selalu. Pada algoritma FIFO, terdapat fenomena yang disebut Belady's Anomaly, 
+di mana penambahan jumlah frame justru dapat meningkatkan jumlah page fault pada kondisi tertentu. 
+Hal ini terbukti pada reference string 3 2 1 0 3 2 4 3 2 1 0 4, di mana dengan 3 frame terjadi 9 page fault, 
+namun dengan 4 frame justru terjadi 10 page fault — ini adalah contoh klasik Belady's Anomaly yang bersifat kontra-intuitif karena 
+secara logis lebih banyak frame seharusnya berarti lebih banyak halaman yang dapat disimpan di memori sekaligus.
+
+2. Does FIFO satisfy the stack algorithm criterion?
+FIFO tidak memenuhi stack algorithm criterion. Stack algorithm criterion mensyaratkan bahwa kumpulan halaman yang ada di memori dengan N frame harus selalu menjadi 
+subset dari kumpulan halaman dengan N+1 frame pada setiap titik waktu eksekusi. FIFO tidak memenuhi syarat ini karena urutan penggantian halaman di FIFO ditentukan oleh 
+urutan kedatangan (waktu masuk), bukan relevansi halaman, sehingga halaman yang ada di memori dengan N frame tidak dijamin selalu merupakan bagian dari 
+set halaman dengan N+1 frame — inilah alasan mendasar mengapa FIFO rentan terhadap Belady's Anomaly.
+
+3.LRU tidak mengalami Belady's Anomaly karena LRU termasuk dalam keluarga stack algorithm. 
+LRU memenuhi stack algorithm criterion: set halaman yang berada di memori dengan N frame selalu merupakan subset dari set halaman dengan N+1 frame, 
+karena LRU selalu menyimpan N halaman yang paling baru diakses, dan set tersebut secara konsisten merupakan bagian dari N+1 halaman yang paling baru diakses. 
+Oleh karena itu, penambahan jumlah frame pada LRU dijamin tidak akan meningkatkan jumlah page fault, melainkan akan selalu mempertahankan atau menguranginya

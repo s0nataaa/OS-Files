@@ -1,0 +1,49 @@
+1. Using two different terminals in the same directory as rdfifo and wrfifo, run rdfifo and
+then wrfifo. Observe the running processes and discuss them with your lecturer and laboratory
+assistant.
+=>
+Ketika rdfifo dijalankan di terminal pertama, program akan membuat file FIFO bernama fifo1 lalu memblokir (menunggu) 
+karena belum ada data yang masuk. Saat wrfifo dijalankan di terminal kedua, ia membuka FIFO tersebut untuk menulis dan mulai mengirimkan 
+data berupa timestamp setiap 3 detik. rdfifo kemudian membaca data tersebut dan mencetaknya ke layar. Ini menunjukkan bahwa named pipe
+ memungkinkan dua proses yang tidak berkaitan (unrelated) untuk berkomunikasi melalui file sistem.
+
+ 2. Compile with command: gcc –o shmdemo shmdemo.c
+Run ./shmdemo your_word, and then run ./shmdemo again.
+What do you observe from running the two shmdemo processes above?
+=>
+Ketika ./shmdemo kata dijalankan pertama kali, program menulis string "kata" ke segmen shared memory. 
+Saat ./shmdemo dijalankan kedua kali tanpa argumen, program membaca dan menampilkan string yang sebelumnya ditulis. 
+Artinya, dua proses yang berbeda dapat berbagi data melalui satu blok memori yang sama tanpa perlu pipe atau file, 
+selama mereka menggunakan key yang sama.
+
+3. What values do the two processes share?
+=>
+Kedua proses berbagi string yang disimpan di dalam segmen shared memory berukuran 1024 byte. 
+Proses pertama menulis string (misalnya "hello") ke lokasi memori tersebut, dan proses kedua membaca 
+nilai string yang sama dari alamat memori yang sama. Ini membuktikan bahwa shared memory adalah mekanisme IPC 
+yang efisien karena data tidak perlu disalin antar proses.
+
+4. Try changing the key values to, for example, ftok("shmdemo.c",'B') and
+ftok(".",'A'), recompile, and run demoshm. Observe the shared memory segment with the
+ipcs –m command
+=>
+Setiap pemanggilan ftok dengan parameter berbeda (seperti 'B' atau 'A') akan menghasilkan key yang berbeda, 
+sehingga shmget akan membuat segmen shared memory baru yang terpisah. Akibatnya, saat ipcs -m dijalankan, 
+akan terlihat beberapa segmen shared memory dengan ID yang berbeda-beda. Dua proses hanya bisa saling membaca data jika 
+mereka menggunakan key yang sama persis.
+
+5. Compile and run it several times. What do you observe?
+Did you get consistent results for the ptrData’s value? What should be the correct value?
+=>
+Setiap kali program dijalankan, nilai akhir dari *ptrData bisa berbeda-beda dan tidak konsisten. 
+Kadang nilainya mendekati 200000 (yang seharusnya benar, karena dua proses masing-masing menambah 100000 kali), 
+tetapi sering kali nilainya lebih kecil dari itu, misalnya 150000 atau bahkan lebih rendah.
+
+6. Why did you get inconsisten results? Explain!
+=>
+Hasil yang tidak konsisten terjadi karena adanya race condition. 
+Operasi (*ptrData)++ bukan operasi atomik — ia terdiri dari tiga langkah: baca nilai, tambah 1, 
+lalu tulis kembali. Ketika parent dan child berjalan secara bersamaan, 
+bisa saja keduanya membaca nilai yang sama sebelum salah satu sempat menulisnya kembali,
+ sehingga satu increment "hilang". Tanpa mekanisme sinkronisasi seperti mutex atau semaphore, 
+ urutan eksekusi tidak terjamin dan hasilnya pun tidak dapat diprediksi.
